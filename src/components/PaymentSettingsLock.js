@@ -49,12 +49,19 @@ function ChangePassword({ currentPassword, minLength, onChanged }) {
   }
 
   return (
-    <div className="mt-8 pt-6 border-t" style={{ borderColor: 'var(--a-border)' }}>
-      <button type="button" onClick={() => setOpen((o) => !o)} className="text-sm font-bold" style={{ color: 'var(--a-accent-strong)' }}>
-        {open ? '▾' : '▸'} Change settings password
+    <section className="a-card p-5 sm:p-6">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-center gap-3 text-left">
+        <span className="a-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-bold" style={{ color: 'var(--a-text)' }}>Settings password</span>
+          <span className="block text-xs" style={{ color: 'var(--a-text-muted)' }}>Asked every time this page is opened.</span>
+        </span>
+        <span className="text-xs font-bold" style={{ color: 'var(--a-accent-strong)' }}>{open ? 'Close' : 'Change'}</span>
       </button>
       {open && (
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3 max-w-sm">
+        <form onSubmit={handleSubmit} className="mt-5 pt-5 border-t space-y-3 max-w-sm" style={{ borderColor: 'var(--a-border)' }}>
           <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} placeholder={`New password (at least ${minLength} characters)`} className={inputClass} style={inputStyle} />
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type the new password again" className={inputClass} style={inputStyle} />
           {message && <p className="text-sm" style={{ color: message.error ? 'var(--a-danger)' : 'var(--a-success)' }}>{message.text}</p>}
@@ -63,7 +70,7 @@ function ChangePassword({ currentPassword, minLength, onChanged }) {
           </button>
         </form>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -97,18 +104,19 @@ export default function PaymentSettingsLock({ hasPassword, minLength }) {
 
   if (settings) {
     return (
-      <>
+      <div className="space-y-6">
         <PaymentSettingsForm initialSettings={settings} settingsPassword={password} />
         <ChangePassword currentPassword={password} minLength={minLength} onChanged={setPassword} />
-      </>
+      </div>
     )
   }
 
   return (
-    <form onSubmit={handleSubmit} className="max-w-sm mx-auto py-6 space-y-4 text-center">
+    <div className="a-card p-6 sm:p-8">
+    <form onSubmit={handleSubmit} className="max-w-sm mx-auto py-4 space-y-4 text-center">
       <LockIcon />
       <div>
-        <h2 className="font-bold">{creating ? 'Create a settings password' : 'Settings are locked'}</h2>
+        <h2 className="font-bold text-lg" style={{ color: 'var(--a-text)' }}>{creating ? 'Create a settings password' : 'Settings are locked'}</h2>
         <p className="text-sm mt-1" style={{ color: 'var(--a-text-muted)' }}>
           {creating
             ? `It will be asked every time Payment Settings is opened. Use at least ${minLength} characters, different from your login password.`
@@ -146,5 +154,6 @@ export default function PaymentSettingsLock({ hasPassword, minLength }) {
         {checking ? 'Checking…' : creating ? 'Create password' : 'Unlock'}
       </button>
     </form>
+    </div>
   )
 }

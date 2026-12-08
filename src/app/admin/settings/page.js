@@ -1,9 +1,9 @@
 import { redirect } from 'next/navigation'
-import Link from 'next/link'
 import { createClient, getSignedInUser } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getSettingsPasswordHash, MIN_PASSWORD_LENGTH } from '@/lib/settingsLock'
 import PaymentSettingsLock from '@/components/PaymentSettingsLock'
+import AdminTopbar from '@/components/AdminTopbar'
 
 export default async function AdminSettingsPage() {
   const supabase = await createClient()
@@ -13,7 +13,7 @@ export default async function AdminSettingsPage() {
   if (!user) redirect('/login')
 
   // The settings are only sent once the settings password is entered.
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+  const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single()
 
   if (profile?.role !== 'admin') redirect('/dashboard')
 
@@ -21,17 +21,17 @@ export default async function AdminSettingsPage() {
   const hasPassword = Boolean(await getSettingsPasswordHash(createAdminClient()))
 
   return (
-    <main className="admin-theme min-h-screen px-4 py-10">
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div>
-          <Link href="/admin" className="text-sm font-medium" style={{ color: 'var(--a-text-muted)' }}>← Back to admin</Link>
-          <h1 className="text-2xl font-bold mt-2">Payment settings</h1>
-          <p className="text-sm" style={{ color: 'var(--a-text-muted)' }}>Applies to all donation pages.</p>
-        </div>
+    <main className="admin-theme min-h-screen">
+      <AdminTopbar active="settings" name={profile.full_name} />
+      <div className="max-w-3xl mx-auto px-4 py-8 sm:py-10 space-y-6">
+        <header>
+          <h1 className="text-3xl font-bold" style={{ color: 'var(--a-text)' }}>Payment settings</h1>
+          <p className="text-sm mt-1" style={{ color: 'var(--a-text-muted)' }}>
+            How donors can pay, on every donation page.
+          </p>
+        </header>
 
-        <div className="rounded-2xl border p-6" style={{ background: 'var(--a-surface)', borderColor: 'var(--a-border)' }}>
-          <PaymentSettingsLock hasPassword={hasPassword} minLength={MIN_PASSWORD_LENGTH} />
-        </div>
+        <PaymentSettingsLock hasPassword={hasPassword} minLength={MIN_PASSWORD_LENGTH} />
       </div>
     </main>
   )
