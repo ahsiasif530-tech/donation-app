@@ -10,6 +10,7 @@ import { getPaypalAccounts, getActivePaypalAccount, findPaypalAccount, getBrandN
 import { toCredentials, donorInfoFromCapture } from '@/lib/paypalDonations'
 import { getMessages } from '@/lib/i18n'
 import { PAGES_WITH_OWN_DOMAIN } from '@/lib/pageDomains'
+import { stripeSettings, createCheckoutSession, getCheckoutSession, completeFromSession } from '@/lib/stripe'
 
 // Messages for the donor, in their donation page's language.
 const errorsFor = (locale) => getMessages(locale).errors
@@ -392,6 +393,99 @@ export async function capturePaypalOrderAction({ orderId, invoiceNumber, canRest
     if (err?.code === 'INSTRUMENT_DECLINED') {
       return { error: errors.cardDeclined }
     }
+    return { error: errors.paymentUnconfirmed }
+  }
+}
+
+// ---- Stripe (card) ----------------------------------------------------------
+
+async function getStripe(supabase) {
+  const { data } = await supabase.from('settings').select('payment_settings').eq('id', 'global').single()
+  return stripeSettings(data?.payment_settings)
+}
+
+// The donor's own address (the page may be on its own domain), for Stripe's
+// return links. returnPath is the page the donor is on.
+async function returnUrlBase(returnPath) {
+  const h = await headers()
+  const host = h.get('x-forwarded-host') || h.get('host')
+  const protocol = h.get('x-forwarded-proto') || (host?.startsWith('localhost') ? 'http' : 'https')
+  const path = typeof returnPath === 'string' && /^\/[A-Za-z0-9/_-]{0,120}$/.test(returnPath) ? returnPath : '/'
+  return `${protocol}://${host}${path}`
+}
+
+// Creates the invoice (or continues a retried one) and a Stripe Checkout page
+// for it; the browser then goes to Stripe's card page.
+export async function startStripeCheckout({ invoiceNumber, details, returnPath }) {
+  const locale = details?.locale
+  const errors = errorsFor(locale)
+  const supabase = createAdminClient()
+  const stripe = await getStripe(supabase)
+  if (!stripe) return { error: errors.paypalNotConfigured }
+
+  let invoice
+  if (invoiceNumber) {
+    if (!isInvoiceNumber(invoiceNumber)) return { error: errors.paypalStart }
+    const { data } = await supabase.from('donations').select('invoice_number, amount').eq('invoice_number', invoiceNumber).in('status', ['pending', 'failed']).single()
+    invoice = data
+  } else {
+    const problem = donationProblem(details)
+    if (problem) return { error: problem }
+    const [{ data: page }, requestHeaders] = await Promise.all([
+      supabase.from('pages').select('id').eq('slug', details.slug).single(),
+      headers(),
+    ])
+    if (!page) return { error: errors.pageNotFound }
+    const { data, error } = await insertDonation(supabase, page.id, requestHeaders, { ...details, gateway: 'stripe' })
+    if (error) return { error: errors.generic }
+    invoice = data
+  }
+  if (!invoice) return { error: errors.paypalStart }
+
+  const base = await returnUrlBase(returnPath)
+  const join = base.includes('?') ? '&' : '?'
+  try {
+    const session = await createCheckoutSession(stripe.secret_key, {
+      amount: invoice.amount,
+      invoiceNumber: invoice.invoice_number,
+      itemName: `${getMessages(locale).donationItem} — ${invoice.invoice_number}`,
+      successUrl: `${base}${join}stripe=${invoice.invoice_number}&session_id={CHECKOUT_SESSION_ID}`,
+      cancelUrl: `${base}${join}stripe_cancel=${invoice.invoice_number}`,
+    })
+    await supabase
+      .from('donations')
+      .update({ checkout_step: 'paypal', gateway_reference: session.id })
+      .eq('invoice_number', invoice.invoice_number)
+      .in('status', ['pending', 'failed'])
+    return { url: session.url, invoiceNumber: invoice.invoice_number }
+  } catch (err) {
+    console.error('Stripe checkout could not be created for', invoice.invoice_number, err?.code || err?.message)
+    await setDonationFailed(invoice.invoice_number, 'checkout_error', `stripe: ${err?.message || ''}`.slice(0, 120))
+    return { error: errors.paypalStart, invoiceNumber: invoice.invoice_number }
+  }
+}
+
+// Called when the donor comes back from Stripe: checks with Stripe itself
+// that the session is paid before marking the invoice completed.
+export async function confirmStripePayment({ invoiceNumber, sessionId, locale }) {
+  const errors = errorsFor(locale)
+  if (!isInvoiceNumber(invoiceNumber) || typeof sessionId !== 'string' || !/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
+    return { error: errors.paymentUnconfirmed }
+  }
+  const supabase = createAdminClient()
+  const stripe = await getStripe(supabase)
+  if (!stripe) return { error: errors.paymentUnconfirmed }
+  try {
+    const session = await getCheckoutSession(stripe.secret_key, sessionId)
+    const sessionInvoice = session?.metadata?.invoice_number || session?.client_reference_id
+    if (sessionInvoice !== invoiceNumber) return { error: errors.paymentUnconfirmed }
+    const result = await completeFromSession(supabase, session)
+    if (!result.paid) return { error: errors.paymentUnconfirmed }
+    if (result.justCompleted) revalidatePath('/donate/[slug]', 'page')
+    const { data } = await supabase.from('donations').select('amount, donor_name, is_anonymous').eq('invoice_number', invoiceNumber).single()
+    return { success: true, amount: Number(data?.amount || 0), name: data?.donor_name || '', anonymous: !!data?.is_anonymous }
+  } catch (err) {
+    console.error('Stripe payment could not be confirmed for', invoiceNumber, err?.message)
     return { error: errors.paymentUnconfirmed }
   }
 }

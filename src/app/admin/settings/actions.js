@@ -3,7 +3,16 @@
 import { revalidatePath } from 'next/cache'
 import { createClient, getSignedInUser } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { headers } from 'next/headers'
 import { MAX_PAYPAL_ACCOUNTS } from '@/lib/paypalAccounts'
+import { stripeRequest, ensureWebhook } from '@/lib/stripe'
+
+// The live address Stripe should call back (SITE_URL, else this request's host).
+async function siteOrigin() {
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '')
+  const h = await headers()
+  return `${h.get('x-forwarded-proto') || 'https'}://${h.get('x-forwarded-host') || h.get('host')}`
+}
 import {
   MIN_PASSWORD_LENGTH,
   getSettingsPasswordHash,
@@ -91,12 +100,34 @@ export async function updatePaymentSettings(paymentSettings, password) {
   }
 
   const admin = createAdminClient()
+
+  // Stripe: check the key works and set up the webhook that records payments.
+  const stripe = paymentSettings?.stripe
+  let stripeWarning = ''
+  if (stripe?.enabled) {
+    if (!/^(sk|rk)_(live|test)_/.test(stripe.secret_key || '')) return { error: 'Stripe secret key looks wrong (it starts with sk_live_ or sk_test_).' }
+    try {
+      await stripeRequest(stripe.secret_key, 'GET', '/balance')
+    } catch (err) {
+      return { error: `Stripe did not accept the key: ${err.message}` }
+    }
+    try {
+      await ensureWebhook(admin, stripe.secret_key, await siteOrigin())
+    } catch (err) {
+      stripeWarning = `Saved, but the Stripe webhook could not be set up (${err.message}). Payments are still recorded when donors return.`
+    }
+  }
+
   const { error } = await admin
     .from('settings')
     .update({ payment_settings: paymentSettings })
     .eq('id', 'global')
 
   if (error) return { error: error.message }
+  if (stripeWarning) {
+    revalidatePath('/donate/[slug]', 'page')
+    return { success: true, warning: stripeWarning }
+  }
 
   revalidatePath('/admin/settings')
   // Enabled gateways are read by the cached donation pages.

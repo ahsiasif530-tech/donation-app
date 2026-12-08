@@ -8,7 +8,7 @@ import {
   PayPalCardFieldsForm,
   usePayPalCardFields,
 } from '@paypal/react-paypal-js'
-import { submitDonation, createPaypalOrderAction, startPaypalCheckout, capturePaypalOrderAction, markDonationFailed, getResumableDonation } from '@/app/donate/[slug]/actions'
+import { submitDonation, createPaypalOrderAction, startPaypalCheckout, capturePaypalOrderAction, markDonationFailed, getResumableDonation, startStripeCheckout, confirmStripePayment } from '@/app/donate/[slug]/actions'
 import { getMessages } from '@/lib/i18n'
 import { paypalScriptOptions } from '@/lib/paypalScript'
 
@@ -147,6 +147,7 @@ export default function DonationForm({
   applepayEnabled = false,
   googlepayEnabled = false,
   paypalClientId = null,
+  stripeCard = false,
   locale,
 }) {
   const messages = getMessages(locale)
@@ -186,7 +187,44 @@ export default function DonationForm({
   // or from this browser. The form is refilled with that invoice's details, so
   // paying now completes it rather than creating a new one.
   useEffect(() => {
-    const fromLink = new URLSearchParams(window.location.search).get('resume')
+    const params = new URLSearchParams(window.location.search)
+
+    // Back from Stripe's card page: paid (?stripe=&session_id=) or cancelled (?stripe_cancel=).
+    const stripeInvoice = params.get('stripe')
+    const stripeCancelled = params.get('stripe_cancel')
+    if (stripeInvoice || stripeCancelled) {
+      const clean = new URL(window.location.href)
+      for (const k of ['stripe', 'session_id', 'stripe_cancel']) clean.searchParams.delete(k)
+      window.history.replaceState(null, '', clean.pathname + clean.search + clean.hash)
+      setGateway('stripe')
+      if (stripeCancelled) {
+        markDonationFailed({ invoiceNumber: stripeCancelled, reason: 'cancelled' })
+        setNotice(t.cancelled)
+        return
+      }
+      setStatus('loading')
+      setNotice(t.confirmingCard)
+      confirmStripePayment({ invoiceNumber: stripeInvoice, sessionId: params.get('session_id'), locale })
+        .then((res) => {
+          setNotice('')
+          if (res.error) {
+            setStatus('idle')
+            setFeedback(res.error)
+            return
+          }
+          forgetPendingInvoice(slug)
+          setStatus('done')
+          setFeedback(t.thankYouPaid(stripeInvoice))
+        })
+        .catch(() => {
+          setNotice('')
+          setStatus('idle')
+          setFeedback(messages.errors.paymentUnconfirmed)
+        })
+      return
+    }
+
+    const fromLink = params.get('resume')
     const invoiceNumber = fromLink || readPendingInvoice(slug)
     if (!invoiceNumber) return
 
@@ -350,6 +388,32 @@ export default function DonationForm({
     const validationError = validateDetails()
     if (validationError) {
       setFeedback(validationError)
+      return
+    }
+
+    if (gateway === 'stripe' && stripeCard) {
+      setStatus('loading')
+      const details = JSON.stringify({ name, anonymous, amount, message, gateway, email })
+      if (invoiceNumberRef.current && invoiceDetailsRef.current !== details) {
+        markDonationFailed({ invoiceNumber: invoiceNumberRef.current, reason: 'cancelled' })
+        invoiceNumberRef.current = null
+      }
+      const res = await startStripeCheckout({
+        invoiceNumber: invoiceNumberRef.current,
+        returnPath: window.location.pathname,
+        details: { slug, donorName: name, donorEmail: email, isAnonymous: anonymous, amount, message, gateway, locale },
+      }).catch(() => ({ error: t.checkoutFailed }))
+      if (res.invoiceNumber) {
+        invoiceNumberRef.current = res.invoiceNumber
+        invoiceDetailsRef.current = details
+        rememberPendingInvoice(slug, res.invoiceNumber)
+      }
+      if (res.error || !res.url) {
+        setStatus('idle')
+        setFeedback(res.error || t.checkoutFailed)
+        return
+      }
+      window.location.assign(res.url)
       return
     }
 
@@ -619,7 +683,9 @@ export default function DonationForm({
           <label className="block text-sm font-bold">
             {t.cardDetails} <span style={{ color: 'var(--gold-bright)' }}>*</span>
           </label>
-          {cardClientId ? (
+          {stripeCard ? (
+            <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>{t.stripeNote}</p>
+          ) : cardClientId ? (
             <PayPalScriptProvider options={cardScriptOptions}>
               <PayPalCardFieldsProvider createOrder={createOrder} onApprove={onApprove} onError={onError}>
                 <PayPalCardFieldsForm />

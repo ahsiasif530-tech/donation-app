@@ -186,6 +186,11 @@ export default function PaymentSettingsForm({ initialSettings, settingsPassword 
 
   const [cardEnabled, setCardEnabled] = useState(s.card?.enabled ?? true)
 
+  const [stripeEnabled, setStripeEnabled] = useState(s.stripe?.enabled ?? false)
+  const [stripeSecret, setStripeSecret] = useState(s.stripe?.secret_key || '')
+  const stripeKeyOk = /^(sk|rk)_(live|test)_/.test(stripeSecret)
+  const stripeLive = /_live_/.test(stripeSecret)
+
   const [applepayEnabled, setApplepayEnabled] = useState(s.applepay?.enabled ?? false)
   const [googlepayEnabled, setGooglepayEnabled] = useState(s.googlepay?.enabled ?? false)
 
@@ -197,6 +202,11 @@ export default function PaymentSettingsForm({ initialSettings, settingsPassword 
 
     if (paypalEnabled && !paypalAccounts.some((a) => a.id === activePaypalId)) {
       setSaveError('Turn on one PayPal account, or untick "Show PayPal" above.')
+      setStatus('error')
+      return
+    }
+    if (stripeEnabled && !stripeKeyOk) {
+      setSaveError('Paste a Stripe secret key (starts with sk_live_ or sk_test_), or turn Stripe off.')
       setStatus('error')
       return
     }
@@ -214,6 +224,7 @@ export default function PaymentSettingsForm({ initialSettings, settingsPassword 
         swift: bankSwift,
       },
       card: { enabled: cardEnabled },
+      stripe: { enabled: stripeEnabled, secret_key: stripeSecret.trim() },
       other: {
         name: otherName,
         details: otherDetails,
@@ -222,8 +233,8 @@ export default function PaymentSettingsForm({ initialSettings, settingsPassword 
       googlepay: { enabled: googlepayEnabled },
     }, settingsPassword)
 
-    setSaveError(result.error || '')
-    setStatus(result.error ? 'error' : 'saved')
+    setSaveError(result.error || result.warning || '')
+    setStatus(result.error || result.warning ? 'error' : 'saved')
     setTimeout(() => setStatus('idle'), 2000)
   }
 
@@ -291,8 +302,38 @@ export default function PaymentSettingsForm({ initialSettings, settingsPassword 
           Show &quot;Credit or Debit Card&quot; as a payment option on donation pages
         </label>
         <p className="text-xs mb-3" style={{ color: 'var(--a-text-muted)' }}>
-          Powered by PayPal&apos;s own Advanced Card Payments using the active PayPal account above — turning this off leaves only PayPal as an option.
+          {stripeEnabled
+            ? 'Card payments go through Stripe (below).'
+            : 'Powered by PayPal’s own Advanced Card Payments using the active PayPal account above. Turn on Stripe below to take cards through Stripe instead.'}
         </p>
+      </div>
+
+      <div>
+        <h3 className="font-bold mb-3">Stripe</h3>
+        <div className="rounded-xl border px-4 py-4 space-y-3" style={{ borderColor: stripeEnabled && stripeKeyOk ? 'var(--a-success)' : 'var(--a-border)', background: 'var(--a-surface-2)' }}>
+          <div className="flex items-center gap-3">
+            <Switch checked={stripeEnabled} onChange={setStripeEnabled} label="Take card payments with Stripe" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">Take card payments with Stripe</p>
+              <p className="text-xs" style={{ color: 'var(--a-text-muted)' }}>
+                {!stripeKeyOk ? 'No key yet' : stripeLive ? 'Live (real payments)' : 'Test mode (no real money)'}
+                {stripeEnabled && stripeKeyOk && <span style={{ color: 'var(--a-success)' }}> · Receiving card donations</span>}
+              </p>
+            </div>
+          </div>
+          <Field
+            label="Secret key"
+            type="password"
+            autoComplete="off"
+            value={stripeSecret}
+            onChange={(e) => setStripeSecret(e.target.value.trim())}
+            placeholder="sk_live_…  (Stripe Dashboard → Developers → API keys)"
+          />
+          <p className="text-xs" style={{ color: 'var(--a-text-muted)' }}>
+            Donors who pick &quot;Card&quot; go to Stripe&apos;s own secure card page and come back here when paid. The webhook that
+            records payments is set up in your Stripe account automatically when you save. The &quot;Card&quot; option above must also be on.
+          </p>
+        </div>
       </div>
 
       <div>

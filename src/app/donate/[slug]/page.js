@@ -5,6 +5,7 @@ import { createPublicClient } from '@/lib/supabase/public'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DonationForm from '@/components/DonationForm'
 import { getActivePaypalAccount } from '@/lib/paypalAccounts'
+import { stripeSettings } from '@/lib/stripe'
 import RecentDonors from '@/components/RecentDonors'
 import PageViewTracker from '@/components/PageViewTracker'
 import OpenInBrowser from '@/components/OpenInBrowser'
@@ -74,6 +75,9 @@ export default async function DonatePage({ params }) {
   const bankDetails = settings?.payment_settings?.bank || null
   const applepayEnabled = settings?.payment_settings?.applepay?.enabled ?? false
   const googlepayEnabled = settings?.payment_settings?.googlepay?.enabled ?? false
+  // Card through Stripe Checkout instead of PayPal's card fields (only a yes/no
+  // goes to the browser, never the key).
+  const stripeCard = !!stripeSettings(settings?.payment_settings)
   // Only the public client id goes to the browser. Rendered with the page (which
   // a settings change refreshes), so the PayPal script needn't wait on a request for it.
   const paypalClientId = getActivePaypalAccount(settings?.payment_settings?.paypal)?.client_id || null
@@ -179,6 +183,7 @@ export default async function DonatePage({ params }) {
         applepayEnabled={applepayEnabled}
         googlepayEnabled={googlepayEnabled}
         paypalClientId={paypalClientId}
+        stripeCard={stripeCard}
         locale={page.locale}
       />
 
