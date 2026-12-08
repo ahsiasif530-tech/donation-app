@@ -4,11 +4,13 @@ import CommandSearch from '@/components/CommandSearch'
 import LiveDonations from '@/components/LiveDonations'
 import AdminSky from '@/components/AdminSky'
 import { initials } from '@/lib/avatar'
+import ThemeToggle from '@/components/ThemeToggle'
 
 const TABS = [
   { key: 'dashboard', href: '/admin', label: 'Dashboard', short: 'Dashboard' },
   { key: 'traffic', href: '/admin/traffic', label: 'Traffic', short: 'Traffic' },
   { key: 'settings', href: '/admin/settings', label: 'Payment Settings', short: 'Settings' },
+  { key: 'account', href: '/admin/account', label: 'Account', short: 'Account' },
 ]
 
 // The admin's sticky top bar: brand, section tabs (the current one lit),
@@ -33,9 +35,10 @@ export default function AdminTopbar({ active, name }) {
           <CommandSearch />
           <LiveDonations />
           <AdminSky />
-          <span className="a-avatar hidden sm:inline-flex" style={{ background: 'linear-gradient(135deg, var(--a-accent-strong), var(--a-accent))', width: 32, height: 32, borderRadius: 10 }} title={name}>
+          <ThemeToggle />
+          <Link href="/admin/account" className="a-avatar hidden sm:inline-flex hover:opacity-85" style={{ background: 'linear-gradient(135deg, var(--a-accent-strong), var(--a-accent))', width: 32, height: 32, borderRadius: 10 }} title={`${name || 'Admin'} · Account & password`}>
             {initials(name)}
-          </span>
+          </Link>
           <SignOutButton />
         </div>
       </div>

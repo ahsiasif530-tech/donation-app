@@ -513,7 +513,7 @@ function SettingsForm({ initialSettings, settingsPassword, onSaved, onDiscard })
         <div
           className="pointer-events-auto max-w-3xl mx-auto flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3"
           style={{
-            background: 'rgba(23,26,33,0.96)',
+            background: 'var(--a-surface)',
             borderColor: dirty ? 'var(--a-accent)' : 'var(--a-border)',
             boxShadow: '0 20px 45px -15px rgba(0,0,0,0.7)',
             backdropFilter: 'blur(8px)',

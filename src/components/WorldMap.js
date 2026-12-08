@@ -729,7 +729,7 @@ function Globe({ shapes, placed }) {
     s.lastMove = performance.now()
   }
 
-  const zoomButton = { background: 'rgba(15,17,21,0.85)', border: '1px solid var(--a-border)', color: 'var(--a-text)' }
+  const zoomButton = { background: 'rgba(15,17,21,0.85)', border: '1px solid rgba(255,255,255,0.12)', color: '#F2F4F7' }
 
   return (
     <div ref={wrapRef} className="relative" onMouseLeave={() => setHover(null)}>
@@ -751,7 +751,7 @@ function Globe({ shapes, placed }) {
         )}
       </div>
       {zoomShown < 2 && (
-        <p className="absolute left-1 bottom-1 text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(15,17,21,0.7)', color: 'var(--a-text-muted)' }}>
+        <p className="absolute left-1 bottom-1 text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(15,17,21,0.7)', color: '#B4BCCB' }}>
           Zoom in to see every country
         </p>
       )}

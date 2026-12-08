@@ -492,3 +492,52 @@ body {
     margin: -44px 0 0 -44px;
   }
 }
+
+/* ---- Light look (Account → Appearance, or the sun button in the top bar).
+   html[data-admin-theme="light"] is set before paint from localStorage. The
+   same tokens, warmer and brighter: ivory page, white cards, deeper gold so
+   gold text still reads on white. The live sky stays a dark-look feature. */
+html[data-admin-theme="light"] .admin-theme {
+  --a-bg: #F6F4EF;
+  --a-surface: #FFFFFF;
+  --a-surface-2: #F4F1EA;
+  --a-border: #E5E0D5;
+  --a-text: #16191F;
+  --a-text-muted: #5E6573;
+  --a-accent: #B8901F;
+  --a-accent-strong: #8C6A0E;
+  --a-accent-ink: #FFFFFF;
+  --a-success: #047857;
+  --a-danger: #C62828;
+  background:
+    radial-gradient(ellipse 900px 520px at 12% -12%, rgba(212,175,55,0.14), transparent 60%),
+    radial-gradient(ellipse 700px 500px at 100% 0%, rgba(232,200,117,0.12), transparent 55%),
+    var(--a-bg);
+  color-scheme: light;
+}
+html[data-admin-theme="light"] .admin-theme .a-card {
+  background: var(--a-surface);
+  box-shadow: 0 1px 2px rgba(22,25,31,0.04), 0 12px 32px -18px rgba(22,25,31,0.18);
+}
+html[data-admin-theme="light"] .admin-theme .a-card-hero {
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgba(212,175,55,0.14), transparent 55%),
+    var(--a-surface);
+  box-shadow: 0 0 0 1px var(--a-accent), 0 18px 40px -18px rgba(184,144,31,0.35);
+}
+html[data-admin-theme="light"] .admin-theme .a-card-lift:hover {
+  border-color: #D6CFBF;
+  box-shadow: 0 1px 2px rgba(22,25,31,0.05), 0 22px 44px -20px rgba(22,25,31,0.22);
+}
+html[data-admin-theme="light"] .admin-theme .a-topbar {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: saturate(1.4) blur(10px);
+  box-shadow: 0 1px 0 rgba(22,25,31,0.04);
+}
+html[data-admin-theme="light"] .admin-theme .a-stat:hover,
+html[data-admin-theme="light"] .admin-theme .a-tab:hover,
+html[data-admin-theme="light"] .admin-theme input[type="text"]:hover { border-color: #D6CFBF !important; }
+html[data-admin-theme="light"] .admin-theme tbody tr:hover { background: rgba(22, 25, 31, 0.025); }
+html[data-admin-theme="light"] .admin-theme .a-icon { background: rgba(184, 144, 31, 0.12); }
+html[data-admin-theme="light"] .admin-theme ::-webkit-scrollbar-thumb { background: #D6CFBF; }
+html[data-admin-theme="light"] .a-sky { display: none; }
