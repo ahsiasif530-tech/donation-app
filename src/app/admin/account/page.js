@@ -4,6 +4,7 @@ import AdminTopbar from '@/components/AdminTopbar'
 import ChangeLoginPassword from '@/components/ChangeLoginPassword'
 import ThemeChoice from '@/components/ThemeChoice'
 import { initials } from '@/lib/avatar'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export default async function AdminAccountPage() {
   const supabase = await createClient()
@@ -11,6 +12,8 @@ export default async function AdminAccountPage() {
   if (!user) redirect('/login')
   const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single()
   if (profile?.role !== 'admin') redirect('/dashboard')
+  const { data: found } = await createAdminClient().auth.admin.getUserById(user.id)
+  const email = found?.user?.email || ''
 
   return (
     <main className="admin-theme min-h-screen">
@@ -23,16 +26,16 @@ export default async function AdminAccountPage() {
 
         <section className="a-card p-5 sm:p-6 flex items-center gap-4">
           <span className="a-avatar" style={{ background: 'linear-gradient(135deg, var(--a-accent-strong), var(--a-accent))', width: 48, height: 48, borderRadius: 14, fontSize: '1rem' }}>
-            {initials(profile.full_name || user.email)}
+            {initials(profile.full_name || email)}
           </span>
           <div className="min-w-0">
             <p className="font-bold truncate" style={{ color: 'var(--a-text)' }}>{profile.full_name || 'Admin'}</p>
-            <p className="text-sm truncate" style={{ color: 'var(--a-text-muted)' }}>{user.email}</p>
+            <p className="text-sm truncate" style={{ color: 'var(--a-text-muted)' }}>{email}</p>
           </div>
         </section>
 
         <ThemeChoice />
-        <ChangeLoginPassword email={user.email} />
+        <ChangeLoginPassword email={email} />
       </div>
     </main>
   )

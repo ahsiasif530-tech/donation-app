@@ -20,17 +20,22 @@ export async function changeLoginPassword(currentPassword, newPassword) {
   if (newPassword.length > 72) return { error: 'Use at most 72 characters.' }
   if (newPassword === currentPassword) return { error: 'The new password is the same as the current one.' }
 
+  const admin = createAdminClient()
+  const { data: found } = await admin.auth.admin.getUserById(user.id)
+  const email = found?.user?.email
+  if (!email) return { error: 'This account has no email sign-in.' }
+
   const check = createSupabase(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const { error: wrong } = await check.auth.signInWithPassword({ email: user.email, password: String(currentPassword || '') })
+  const { error: wrong } = await check.auth.signInWithPassword({ email, password: String(currentPassword || '') })
   if (wrong) {
     await slowDown()
     return { error: 'Current password is wrong.' }
   }
   await check.auth.signOut().catch(() => {})
 
-  const { error } = await createAdminClient().auth.admin.updateUserById(user.id, { password: newPassword })
+  const { error } = await admin.auth.admin.updateUserById(user.id, { password: newPassword })
   if (error) return { error: error.message }
   return { success: true }
 }
