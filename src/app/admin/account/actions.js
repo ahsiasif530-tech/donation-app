@@ -1,14 +1,36 @@
 'use server'
 
-import { createClient as createSupabase } from '@supabase/supabase-js'
 import { createClient, getSignedInUser } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 const MIN_LENGTH = 8
 const slowDown = () => new Promise((r) => setTimeout(r, 1000))
 
+// Checks a password straight against Supabase Auth, then ends only that one
+// test session (scope=local), so the admin's real sign-ins are left alone.
+async function passwordMatches(email, password) {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  const res = await fetch(`${base}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: String(password || '') }),
+    cache: 'no-store',
+  })
+  if (!res.ok) return false
+  const body = await res.json().catch(() => ({}))
+  if (body.access_token) {
+    await fetch(`${base}/auth/v1/logout?scope=local`, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: `Bearer ${body.access_token}` },
+      cache: 'no-store',
+    }).catch(() => {})
+  }
+  return true
+}
+
 // Changes the signed-in admin's own login password. The current password is
-// checked first (on a separate, cookie-free client so this session is untouched).
+// checked first, without touching this browser's session.
 export async function changeLoginPassword(currentPassword, newPassword) {
   const supabase = await createClient()
   const user = await getSignedInUser(supabase)
@@ -20,22 +42,21 @@ export async function changeLoginPassword(currentPassword, newPassword) {
   if (newPassword.length > 72) return { error: 'Use at most 72 characters.' }
   if (newPassword === currentPassword) return { error: 'The new password is the same as the current one.' }
 
-  const admin = createAdminClient()
-  const { data: found } = await admin.auth.admin.getUserById(user.id)
-  const email = found?.user?.email
-  if (!email) return { error: 'This account has no email sign-in.' }
+  try {
+    const admin = createAdminClient()
+    const { data: found } = await admin.auth.admin.getUserById(user.id)
+    const email = found?.user?.email
+    if (!email) return { error: 'This account has no email sign-in.' }
 
-  const check = createSupabase(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
-  const { error: wrong } = await check.auth.signInWithPassword({ email, password: String(currentPassword || '') })
-  if (wrong) {
-    await slowDown()
-    return { error: 'Current password is wrong.' }
+    if (!(await passwordMatches(email, currentPassword))) {
+      await slowDown()
+      return { error: 'Current password is wrong.' }
+    }
+
+    const { error } = await admin.auth.admin.updateUserById(user.id, { password: newPassword })
+    if (error) return { error: error.message }
+  } catch (e) {
+    return { error: 'Could not change the password: ' + (e?.message || 'unknown error') }
   }
-  await check.auth.signOut().catch(() => {})
-
-  const { error } = await admin.auth.admin.updateUserById(user.id, { password: newPassword })
-  if (error) return { error: error.message }
   return { success: true }
 }
