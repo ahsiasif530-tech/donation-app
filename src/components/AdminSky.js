@@ -238,7 +238,7 @@ function RainCanvas({ amount, storm }) {
     let w = 0
     let h = 0
     let raf = 0
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
     const resize = () => {
       w = window.innerWidth
       h = window.innerHeight
@@ -250,29 +250,35 @@ function RainCanvas({ amount, storm }) {
     window.addEventListener('resize', resize)
     const count = Math.round(60 + amount * 260)
     const wind = storm ? 0.32 : 0.16
+    // Drops fall in four shades; each shade is drawn as one path, so a frame
+    // is four strokes instead of hundreds.
+    const SHADES = [0.14, 0.22, 0.3, 0.38]
     const drops = Array.from({ length: count }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
       len: 10 + Math.random() * 18,
       speed: 9 + Math.random() * 9,
-      alpha: 0.12 + Math.random() * 0.25,
+      shade: Math.floor(Math.random() * SHADES.length),
     }))
     const frame = () => {
       ctx.clearRect(0, 0, w, h)
       ctx.lineWidth = 1
       ctx.lineCap = 'round'
-      for (const d of drops) {
-        ctx.strokeStyle = `rgba(180,200,230,${d.alpha})`
+      for (let k = 0; k < SHADES.length; k++) {
+        ctx.strokeStyle = `rgba(180,200,230,${SHADES[k]})`
         ctx.beginPath()
-        ctx.moveTo(d.x, d.y)
-        ctx.lineTo(d.x - d.len * wind, d.y + d.len)
-        ctx.stroke()
-        d.y += d.speed
-        d.x -= d.speed * wind
-        if (d.y > h + 20 || d.x < -20) {
-          d.y = -20 - Math.random() * 60
-          d.x = Math.random() * (w + 100)
+        for (const d of drops) {
+          if (d.shade !== k) continue
+          ctx.moveTo(d.x, d.y)
+          ctx.lineTo(d.x - d.len * wind, d.y + d.len)
+          d.y += d.speed
+          d.x -= d.speed * wind
+          if (d.y > h + 20 || d.x < -20) {
+            d.y = -20 - Math.random() * 60
+            d.x = Math.random() * (w + 100)
+          }
         }
+        ctx.stroke()
       }
       raf = requestAnimationFrame(frame)
     }
@@ -302,7 +308,7 @@ const STARS = Array.from({ length: 90 }, (_, i) => {
 
 
 // Soft floating lights, placed once.
-const FLOATERS = Array.from({ length: 14 }, (_, i) => {
+const FLOATERS = Array.from({ length: 8 }, (_, i) => {
   const r = (n) => {
     const x = Math.sin(i * 91.17 + n * 37.71) * 24634.6345
     return x - Math.floor(x)
@@ -401,13 +407,21 @@ export default function AdminSky() {
     // Phones and tablets: the sky stays still while scrolling, so the page
     // scrolls at the screen's full refresh rate with nothing to recalculate.
     if (window.matchMedia?.('(max-width: 1023px), (pointer: coarse)').matches) return
+    // Each layer's transform is written straight onto it: no CSS variable on
+    // the wrapper, so a scroll never restyles the many stars inside.
+    const pick = (cls) => Array.from(el.getElementsByClassName(cls))
     let raf = 0
     const update = () => {
       raf = 0
-      const y = window.scrollY
+      const y = Math.round(window.scrollY)
       const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
-      el.style.setProperty('--sy', String(Math.round(y)))
-      el.style.setProperty('--sp', (y / max).toFixed(4))
+      const p = y / max
+      for (const n of pick('a-sky-stars')) n.style.transform = `translate3d(0, ${-y * 0.03}px, 0) rotate(${y * 0.006}deg)`
+      for (const n of pick('a-sky-glow')) n.style.transform = `translate3d(0, ${-y * 0.06}px, 0) scale(${1 + p * 0.25})`
+      for (const n of pick('a-sky-near')) n.style.transform = `translate3d(0, ${-y * 0.22}px, 0)`
+      for (const n of pick('a-sky-clouds')) n.style.transform = `translate3d(${y * 0.08}px, ${-y * 0.12}px, 0)`
+      for (const n of pick('a-sky-moon')) n.style.transform = `translate3d(0, ${-y * 0.045}px, 0)`
+      for (const n of pick('a-sky-dusk')) n.style.opacity = String(p * 0.9)
     }
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(update)
@@ -420,7 +434,7 @@ export default function AdminSky() {
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
     }
-  }, [wrapEl])
+  }, [wrapEl, sky, weather])
 
   if (!sky) return null
   const clouds = weather?.clouds ?? 0
@@ -432,10 +446,10 @@ export default function AdminSky() {
 
   return (
     <AdminPortal>
-      <div ref={setWrapEl} aria-hidden="true" className="a-sky fixed inset-0 pointer-events-none overflow-hidden" style={{ zIndex: -1, '--sy': 0, '--sp': 0 }} data-phase={sky.phase}>
+      <div ref={setWrapEl} aria-hidden="true" className="a-sky fixed inset-0 pointer-events-none overflow-hidden" style={{ zIndex: -1 }} data-phase={sky.phase}>
         {/* The sky itself, a little deeper the further down the page */}
         <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, ${sky.top}, ${sky.bottom})`, opacity: 0.85, transition: 'background 60s linear' }} />
-        <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, transparent, rgba(5,7,15,0.45))', opacity: 'calc(var(--sp) * 0.9)' }} />
+        <div className="a-sky-dusk absolute inset-0" style={{ background: 'linear-gradient(180deg, transparent, rgba(5,7,15,0.45))', opacity: 0 }} />
         {/* Daylight in the air, brightest around the sun (the layer is 140%
             of the window, so the sun's window position is mapped into it) */}
         <div className="a-sky-glow absolute" style={{ inset: '-20%' }}>
@@ -468,7 +482,7 @@ export default function AdminSky() {
             {STARS.map((s, i) => (
               <span
                 key={i}
-                className="a-star absolute rounded-full bg-white"
+                className={`${i % 3 === 0 ? 'a-star-twinkle ' : ''}absolute rounded-full bg-white`}
                 style={{ left: `${20 + s.x * 0.6}%`, top: `${20 + s.y * 0.8}%`, width: s.s, height: s.s, opacity: s.o, animationDelay: `${s.d}s` }}
               />
             ))}

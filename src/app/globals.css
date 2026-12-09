@@ -43,7 +43,6 @@ body {
     radial-gradient(ellipse 900px 500px at 15% -10%, rgba(212,175,55,0.08), transparent 60%),
     radial-gradient(ellipse 700px 500px at 100% 0%, rgba(232,200,117,0.05), transparent 55%),
     var(--a-bg);
-  background-attachment: fixed;
   color: var(--a-text);
   min-height: 100vh;
 }
@@ -338,12 +337,12 @@ body {
   isolation: isolate;
   overflow-x: clip;
 }
-.admin-theme .a-star {
+.admin-theme .a-star-twinkle {
   animation: a-twinkle 4s ease-in-out infinite;
 }
 @keyframes a-twinkle {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(0.6); opacity: 0.45; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 /* Soft clouds from the gradient alone: a blur filter here would be redrawn
    every frame and make scrolling stutter on phones. */
@@ -362,27 +361,17 @@ body {
   to { transform: translateX(45%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .admin-theme .a-star,
+  .admin-theme .a-star-twinkle,
   .admin-theme .a-cloud { animation: none; }
 }
 
-/* Scroll parallax for the living sky: each layer moves at its own speed. */
-.admin-theme .a-sky-stars {
-  transform: translate3d(0, calc(var(--sy) * -0.03px), 0) rotate(calc(var(--sy) * 0.006deg));
-  will-change: transform;
-}
-.admin-theme .a-sky-glow {
-  transform: translate3d(0, calc(var(--sy) * -0.06px), 0) scale(calc(1 + var(--sp) * 0.25));
-  will-change: transform;
-}
-.admin-theme .a-sky-near {
-  transform: translate3d(0, calc(var(--sy) * -0.22px), 0);
-  will-change: transform;
-}
-.admin-theme .a-sky-clouds {
-  transform: translate3d(calc(var(--sy) * 0.08px), calc(var(--sy) * -0.12px), 0);
-  will-change: transform;
-}
+/* Scroll parallax for the living sky: AdminSky sets each layer's transform
+   straight from JS, so a scroll never restyles the stars inside them. */
+.admin-theme .a-sky-stars,
+.admin-theme .a-sky-glow,
+.admin-theme .a-sky-near,
+.admin-theme .a-sky-clouds,
+.admin-theme .a-sky-moon { will-change: transform; }
 /* Always-on gentle motion */
 .admin-theme .a-stars-spin { animation: a-spin 600s linear infinite; }
 .admin-theme .a-rays { animation: a-spin 240s linear infinite; }
@@ -401,7 +390,7 @@ body {
   .admin-theme .a-sky-glow,
   .admin-theme .a-sky-near,
   .admin-theme .a-sky-clouds { transform: none; will-change: auto; }
-  .admin-theme .a-star,
+  .admin-theme .a-star-twinkle,
   .admin-theme .a-stars-spin { animation: none; }
   .admin-theme .a-floater { display: none; }
 }
@@ -443,11 +432,7 @@ body {
   .admin-theme .a-shooting { animation: none; }
 }
 
-/* The moon: drifts a little with scroll, and floats gently. */
-.admin-theme .a-sky-moon {
-  transform: translate3d(0, calc(var(--sy) * -0.045px), 0);
-  will-change: transform;
-}
+/* The moon floats gently (its scroll drift is set from AdminSky). */
 .admin-theme .a-moon-float { animation: a-moon-float 18s ease-in-out infinite; }
 @keyframes a-moon-float {
   0%, 100% { transform: translate3d(0, 0, 0); }
