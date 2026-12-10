@@ -48,6 +48,8 @@ const en = {
     email: 'Email (optional)',
     emailHint: 'Only used to send you a link if your payment doesn’t go through.',
     chooseAmount: 'Choose an amount',
+    // Small words under some preset amounts.
+    amountTags: { 25: 'Most chosen', 50: 'Popular', 100: 'Big blessing' },
     amount: 'Amount (USD)',
     amountRange: 'Min $1 · Max $10,000',
     message: 'Message',
@@ -156,6 +158,7 @@ const es = {
     email: 'Correo electrónico (opcional)',
     emailHint: 'Solo lo usaremos para enviarte un enlace si tu pago no se completa.',
     chooseAmount: 'Elige un monto',
+    amountTags: { 25: 'Más elegido', 50: 'Popular', 100: 'Gran bendición' },
     amount: 'Monto (USD)',
     amountRange: 'Mín. $1 · Máx. $10,000',
     message: 'Mensaje',

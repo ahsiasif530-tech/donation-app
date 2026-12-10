@@ -667,11 +667,14 @@ export default function DonationForm({
               type="button"
               onClick={() => setAmount(a)}
               aria-pressed={amount === a}
-              className={`d-amount aspect-square rounded-full flex items-center justify-center text-xl font-bold tabular-nums max-[420px]:text-lg ${amount === a ? 'd-amount-selected' : ''}`}
+              className={`d-amount aspect-square rounded-full flex flex-col items-center justify-center text-xl font-bold tabular-nums max-[420px]:text-lg ${amount === a ? 'd-amount-selected' : ''}`}
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              <span className="d-amount-currency">$</span>
-              {a.toLocaleString('en-US')}
+              <span>
+                <span className="d-amount-currency">$</span>
+                {a.toLocaleString('en-US')}
+              </span>
+              {t.amountTags?.[a] && <span className="d-amount-tag">{t.amountTags[a]}</span>}
             </button>
           ))}
         </div>
