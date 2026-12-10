@@ -48,6 +48,8 @@ export async function recoverApprovedPaypalOrders(supabase) {
     .in('status', ['pending', 'failed'])
     .neq('gateway', 'bank')
     .not('paypal_order_id', 'is', null)
+    // Monthly donations (PayPal subscriptions, I-...) are recorded by syncMonthlyDonations.
+    .not('paypal_order_id', 'like', 'I-%')
     .gte('created_at', new Date(now - MAX_AGE_MS).toISOString())
     .lte('created_at', new Date(now - MIN_AGE_MS).toISOString())
 

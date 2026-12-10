@@ -1,6 +1,6 @@
 import 'server-only'
 
-function apiBase(mode) {
+export function apiBase(mode) {
   return mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com'
 }
 
@@ -8,7 +8,7 @@ function apiBase(mode) {
 // spending an extra PayPal request on every checkout click and capture.
 const tokenCache = new Map()
 
-async function getAccessToken(clientId, secret, mode) {
+export async function getAccessToken(clientId, secret, mode) {
   const cacheKey = `${mode}:${clientId}:${secret}`
   const cached = tokenCache.get(cacheKey)
   if (cached && cached.expiresAt > Date.now()) return cached.token
@@ -94,7 +94,7 @@ export async function getPaypalOrder({ clientId, secret, mode, orderId }) {
 }
 
 // PayPal error bodies look like { name, details: [{ issue: 'INSTRUMENT_DECLINED', ... }] }.
-function paypalErrorCode(body) {
+export function paypalErrorCode(body) {
   try {
     const data = JSON.parse(body)
     return data?.details?.[0]?.issue || data?.name || null

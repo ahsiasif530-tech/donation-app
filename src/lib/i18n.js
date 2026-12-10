@@ -63,6 +63,11 @@ const en = {
     pay: 'Pay',
     continueToPaypal: 'Continue to PayPal →',
     donateNow: 'Donate Now',
+    oneTime: 'One-time',
+    monthly: 'Monthly',
+    monthlyNote: (amount) => `PayPal will give $${amount} every month in your name. You can cancel anytime from your PayPal account.`,
+    monthlyNeedsPaypal: 'Monthly giving is done through PayPal.',
+    thankYouMonthly: (invoice) => `Thank you for becoming a monthly giver! Your first gift (invoice ${invoice}) has been received, and PayPal will continue it every month. May God bless you and your family.`,
   },
 
   errors: {
@@ -166,6 +171,11 @@ const es = {
     pay: 'Pagar',
     continueToPaypal: 'Continuar a PayPal →',
     donateNow: 'Donar ahora',
+    oneTime: 'Una vez',
+    monthly: 'Mensual',
+    monthlyNote: (amount) => `PayPal donará $${amount} cada mes a tu nombre. Puedes cancelarlo cuando quieras desde tu cuenta de PayPal.`,
+    monthlyNeedsPaypal: 'El donativo mensual se hace con PayPal.',
+    thankYouMonthly: (invoice) => `¡Gracias por ser donante mensual! Tu primer donativo (folio ${invoice}) fue recibido y PayPal lo continuará cada mes. Que Dios te bendiga a ti y a tu familia.`,
   },
 
   errors: {

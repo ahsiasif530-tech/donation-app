@@ -5,6 +5,7 @@ import { createClient, getSignedInUser } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAll } from '@/lib/supabase/fetchAll'
 import { recoverApprovedPaypalOrders } from '@/lib/paypalDonations'
+import { syncMonthlyDonations } from '@/lib/paypalSubscriptions'
 
 // Asks PayPal about unfinished checkouts and captures the ones the donor
 // approved but whose page closed before the payment was taken.
@@ -20,9 +21,10 @@ export async function recoverPaypalPayments() {
     .single()
   if (profile?.role !== 'admin') return { error: 'Not authorized' }
 
-  const result = await recoverApprovedPaypalOrders(createAdminClient())
+  const admin = createAdminClient()
+  const [result, monthly] = await Promise.all([recoverApprovedPaypalOrders(admin), syncMonthlyDonations(admin, { force: true })])
 
-  if (result.recovered.length > 0) {
+  if (result.recovered.length > 0 || monthly?.recorded > 0) {
     revalidatePath('/admin')
     revalidatePath('/donate/[slug]', 'page')
   }

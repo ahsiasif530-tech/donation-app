@@ -10,6 +10,7 @@ import { getPaypalAccounts, getActivePaypalAccount, findPaypalAccount, getBrandN
 import { toCredentials, donorInfoFromCapture } from '@/lib/paypalDonations'
 import { getMessages } from '@/lib/i18n'
 import { PAGES_WITH_OWN_DOMAIN } from '@/lib/pageDomains'
+import { isSubscriptionId, createMonthlySubscription, getMonthlyPlanId, getSubscription, donorInfoFromSubscription, syncMonthlyDonations } from '@/lib/paypalSubscriptions'
 import { stripeSettings, createCheckoutSession, getCheckoutSession, completeFromSession } from '@/lib/stripe'
 
 // Messages for the donor, in their donation page's language.
@@ -71,6 +72,8 @@ export async function recordPageView({ slug, visitorId, referrer, utmSource }) {
   // after the response, instead of needing a scheduler.
   const origin = await siteOrigin()
   if (origin) after(() => sendDueReminders(supabase, origin))
+  // Records each month's payment of the monthly donations, same way.
+  after(() => syncMonthlyDonations(supabase))
 }
 
 // The site's address for links in reminder emails. SITE_URL when set, since a
@@ -98,7 +101,7 @@ export async function getResumableDonation({ slug, invoiceNumber }) {
   const supabase = createAdminClient()
   const { data } = await supabase
     .from('donations')
-    .select('invoice_number, amount, donor_name, is_anonymous, message, gateway, status, failure_reason, created_at, pages!inner(slug)')
+    .select('invoice_number, amount, donor_name, is_anonymous, message, gateway, status, failure_reason, paypal_order_id, created_at, pages!inner(slug)')
     .eq('invoice_number', invoiceNumber)
     .eq('pages.slug', slug)
     .in('status', ['pending', 'failed'])
@@ -106,6 +109,8 @@ export async function getResumableDonation({ slug, invoiceNumber }) {
     .gte('created_at', new Date(Date.now() - RESUME_MAX_AGE_MS).toISOString())
     .maybeSingle()
   if (!data || data.failure_reason === 'capture_declined') return null
+  // A monthly donation that wasn't finished is started fresh, never paid once.
+  if (isSubscriptionId(data.paypal_order_id)) return null
 
   return {
     invoiceNumber: data.invoice_number,
@@ -303,6 +308,112 @@ async function createOrderForInvoice({ supabase, paypal, clientId, invoiceNumber
   } catch (err) {
     console.error('PayPal order could not be created for', invoiceNumber, err?.code || err?.message || err)
     return { error: errors.paypalStart }
+  }
+}
+
+// ---- Monthly (PayPal subscription) -----------------------------------------
+
+// Creates the invoice (or continues a retried one) and a PayPal subscription
+// for its amount. The donor approves it in PayPal's window; PayPal then
+// charges the amount every month. clientId: as in createPaypalOrderAction.
+export async function startMonthlySubscription({ invoiceNumber, clientId, details }) {
+  const locale = details?.locale
+  const errors = errorsFor(locale)
+  const supabase = createAdminClient()
+
+  let invoice
+  let page
+  if (invoiceNumber) {
+    if (!isInvoiceNumber(invoiceNumber)) return { error: errors.paypalStart }
+    const { data } = await supabase
+      .from('donations')
+      .select('invoice_number, amount, pages(slug, title)')
+      .eq('invoice_number', invoiceNumber)
+      .in('status', ['pending', 'failed'])
+      .single()
+    invoice = data
+    page = data?.pages
+  } else {
+    const problem = donationProblem(details)
+    if (problem) return { error: problem }
+    const [{ data: pageRow }, requestHeaders] = await Promise.all([
+      supabase.from('pages').select('id, slug, title').eq('slug', details.slug).single(),
+      headers(),
+    ])
+    if (!pageRow) return { error: errors.pageNotFound }
+    const { data, error } = await insertDonation(supabase, pageRow.id, requestHeaders, { ...details, gateway: 'paypal' })
+    if (error) return { error: errors.generic }
+    invoice = data
+    page = pageRow
+  }
+  if (!invoice) return { error: errors.paypalStart }
+
+  const paypal = await getPaypalSettings(supabase)
+  const account =
+    getPaypalAccounts(paypal).find((a) => clientId && a.client_id === clientId) || getActivePaypalAccount(paypal)
+  const credentials = toCredentials(account)
+  if (!credentials) return { error: errors.paypalNotConfigured, invoiceNumber: invoice.invoice_number }
+
+  try {
+    const { subscriptionId } = await createMonthlySubscription(credentials, {
+      amount: invoice.amount,
+      invoiceNumber: invoice.invoice_number,
+      brandName: brandNameFor(paypal, page),
+    })
+    // paypal_order_id holding the I-... id is what marks this invoice monthly.
+    await supabase
+      .from('donations')
+      .update({ checkout_step: 'paypal', paypal_account_id: credentials.accountId, paypal_order_id: subscriptionId })
+      .eq('invoice_number', invoice.invoice_number)
+      .in('status', ['pending', 'failed'])
+    return { subscriptionId, invoiceNumber: invoice.invoice_number }
+  } catch (err) {
+    console.error('PayPal subscription could not be created for', invoice.invoice_number, err?.code || err?.message || err)
+    await setDonationFailed(invoice.invoice_number, 'checkout_error', `subscription: ${err?.code || err?.message || ''}`.slice(0, 120))
+    return { error: errors.paypalStart, invoiceNumber: invoice.invoice_number }
+  }
+}
+
+// Called once the donor approved the subscription in PayPal. The id comes from
+// the browser, so the subscription is checked against this invoice (its own
+// custom_id and the plan for this invoice's amount) before it counts.
+export async function confirmMonthlySubscription({ subscriptionId, invoiceNumber, locale }) {
+  const errors = errorsFor(locale)
+  if (!isInvoiceNumber(invoiceNumber) || !isSubscriptionId(subscriptionId)) return { error: errors.paymentUnconfirmed }
+  const supabase = createAdminClient()
+  const [paypal, { data: donation }] = await Promise.all([
+    getPaypalSettings(supabase),
+    supabase.from('donations').select('amount, status, paypal_account_id, paypal_order_id').eq('invoice_number', invoiceNumber).single(),
+  ])
+  if (!donation || donation.paypal_order_id !== subscriptionId) return { error: errors.paymentUnconfirmed }
+  if (donation.status === 'completed') return { success: true }
+  const credentials = toCredentials(findPaypalAccount(paypal, donation.paypal_account_id) || getActivePaypalAccount(paypal))
+  if (!credentials) return { error: errors.paypalNotConfigured }
+
+  try {
+    const [subscription, planId] = await Promise.all([
+      getSubscription(credentials, subscriptionId),
+      getMonthlyPlanId(credentials, donation.amount),
+    ])
+    if (subscription?.custom_id !== invoiceNumber || subscription?.plan_id !== planId) return { error: errors.paymentUnconfirmed }
+    if (!['ACTIVE', 'APPROVED'].includes(subscription?.status)) {
+      await setDonationFailed(invoiceNumber, 'capture_declined', `SUBSCRIPTION_${subscription?.status || 'UNKNOWN'}`)
+      return { error: errors.paymentDeclined }
+    }
+
+    // gateway_reference is the subscription id until the month's actual
+    // PayPal payment is matched to this invoice (syncMonthlyDonations).
+    await supabase
+      .from('donations')
+      .update({ status: 'completed', gateway_reference: subscriptionId, failure_reason: null, failure_code: null, ...donorInfoFromSubscription(subscription) })
+      .eq('invoice_number', invoiceNumber)
+      .in('status', ['pending', 'failed'])
+
+    revalidatePath('/donate/[slug]', 'page')
+    return { success: true }
+  } catch (err) {
+    console.error('PayPal subscription could not be confirmed for', invoiceNumber, err?.code || err?.message || err)
+    return { error: errors.paymentUnconfirmed }
   }
 }
 

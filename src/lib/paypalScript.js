@@ -10,6 +10,8 @@ const COMPONENTS = {
   cardFields: { components: 'card-fields' },
   // Apple Pay / Google Pay ride on the same PayPal merchant app as PayPal itself.
   express: { components: 'buttons,applepay,googlepay' },
+  // Monthly donations: PayPal subscriptions need vault + intent=subscription.
+  subscription: { components: 'buttons', vault: true, intent: 'subscription', disableFunding: 'paylater' },
 }
 
 export function paypalScriptOptions(kind, clientId, locale) {

@@ -132,7 +132,15 @@ export default async function InvoiceDetailPage({ params }) {
               </InfoCard>
 
               <InfoCard icon="card" label="Payment">
-                <p className="font-semibold text-slate-900">{GATEWAY_LABELS[donation.gateway] || donation.gateway}</p>
+                <p className="font-semibold text-slate-900">
+                  {GATEWAY_LABELS[donation.gateway] || donation.gateway}
+                  {donation.paypal_order_id?.startsWith('I-') && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Monthly</span>}
+                </p>
+                {donation.paypal_order_id?.startsWith('I-') && (
+                  <p className="text-sm text-slate-500 break-all">
+                    Subscription <span className="font-mono text-slate-700 select-all">{donation.paypal_order_id}</span>
+                  </p>
+                )}
                 {donation.gateway_reference && (
                   <p className="text-sm text-slate-500 break-all">
                     Transaction <span className="font-mono text-slate-700 select-all">{donation.gateway_reference}</span>

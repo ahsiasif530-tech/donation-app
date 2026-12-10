@@ -23,6 +23,8 @@ const UNPAID_ORDER_STATES = ['CREATED', 'VOIDED', 'RESOURCE_NOT_FOUND', 'INVALID
 
 async function orderIsUnpaid(paypal, donation) {
   if (!donation.paypal_order_id) return true
+  // A monthly donation (PayPal subscription) isn't a one-time order to resume.
+  if (donation.paypal_order_id.startsWith('I-')) return false
   const credentials = toCredentials(findPaypalAccount(paypal, donation.paypal_account_id))
   if (!credentials) return false
   try {

@@ -8,7 +8,7 @@ import {
   PayPalCardFieldsForm,
   usePayPalCardFields,
 } from '@paypal/react-paypal-js'
-import { submitDonation, createPaypalOrderAction, startPaypalCheckout, capturePaypalOrderAction, markDonationFailed, getResumableDonation, startStripeCheckout, confirmStripePayment } from '@/app/donate/[slug]/actions'
+import { submitDonation, createPaypalOrderAction, startPaypalCheckout, capturePaypalOrderAction, markDonationFailed, getResumableDonation, startStripeCheckout, confirmStripePayment, startMonthlySubscription, confirmMonthlySubscription } from '@/app/donate/[slug]/actions'
 import { getMessages } from '@/lib/i18n'
 import { paypalScriptOptions } from '@/lib/paypalScript'
 
@@ -170,6 +170,8 @@ export default function DonationForm({
   const [message, setMessage] = useState('')
   const [email, setEmail] = useState('')
   const [gateway, setGateway] = useState(orderedGateways[0])
+  // Monthly giving is a PayPal subscription, so it needs PayPal with API credentials.
+  const [monthly, setMonthly] = useState(false)
 
   const [status, setStatus] = useState('idle')
   const [feedback, setFeedback] = useState('')
@@ -263,10 +265,57 @@ export default function DonationForm({
 
   const buttonsScriptOptions = useMemo(() => paypalScriptOptions('buttons', cardClientId, locale), [cardClientId, locale])
 
+  const subscriptionScriptOptions = useMemo(() => paypalScriptOptions('subscription', cardClientId, locale), [cardClientId, locale])
+
+  const monthlyAvailable = paypalEnabled && enabledGateways.includes('paypal') && Boolean(cardClientId)
+  const isMonthly = monthly && monthlyAvailable
+
   // The PayPal buttons sit right under the form, so the invoice is only created
   // once the donor actually clicks one (in createOrder). Without API credentials
   // (email-only account) the old submit button and redirect flow is used instead.
-  const showPaypalButtons = gateway === 'paypal' && Boolean(cardClientId)
+  const showPaypalButtons = !isMonthly && gateway === 'paypal' && Boolean(cardClientId)
+
+  // Monthly: the invoice and its PayPal subscription are made when the donor
+  // clicks PayPal's button; PayPal's window then asks them to approve it.
+  const createSubscription = async () => {
+    setNotice('')
+    const details = JSON.stringify({ name, anonymous, amount, message, gateway: 'paypal', email, monthly: true })
+    if (invoiceNumberRef.current && invoiceDetailsRef.current !== details) {
+      markDonationFailed({ invoiceNumber: invoiceNumberRef.current, reason: 'cancelled' })
+      invoiceNumberRef.current = null
+    }
+    const res = await startMonthlySubscription({
+      invoiceNumber: invoiceNumberRef.current,
+      clientId: cardClientId,
+      details: { slug, donorName: name, donorEmail: email, isAnonymous: anonymous, amount, message, gateway: 'paypal', locale },
+    })
+    if (res.invoiceNumber) {
+      invoiceNumberRef.current = res.invoiceNumber
+      invoiceDetailsRef.current = details
+    }
+    if (res.error) {
+      setFeedback(res.error)
+      throw shownError(res.error)
+    }
+    return res.subscriptionId
+  }
+
+  const onApproveSubscription = async (data) => {
+    setStatus('loading')
+    const res = await confirmMonthlySubscription({
+      subscriptionId: data.subscriptionID,
+      invoiceNumber: invoiceNumberRef.current,
+      locale,
+    }).catch(() => ({ error: messages.errors.paymentUnconfirmed }))
+    if (res.error) {
+      setStatus('idle')
+      setFeedback(res.error)
+      return
+    }
+    forgetPendingInvoice(slug)
+    setStatus('done')
+    setFeedback(t.thankYouMonthly(invoiceNumberRef.current))
+  }
 
   // Runs before the PayPal popup opens: rejecting here keeps it closed while the
   // donor fixes the form, instead of opening and immediately erroring out.
@@ -375,7 +424,7 @@ export default function DonationForm({
     setFeedback('')
     setNotice('')
 
-    if (showPaypalButtons) {
+    if (showPaypalButtons || isMonthly) {
       setFeedback(t.usePaypalButton)
       return
     }
@@ -478,7 +527,7 @@ export default function DonationForm({
         <p className="text-lg font-semibold" style={{ color: 'var(--heading)', fontFamily: 'var(--font-display)' }}>{t.godBless}</p>
         <p className="mt-2 text-sm" style={{ color: 'var(--ink-muted)' }}>{feedback}</p>
 
-        {gateway === 'bank' && bankDetails && (
+        {!isMonthly && gateway === 'bank' && bankDetails && (
           <div className="mt-6 rounded-xl border p-5 text-left space-y-2" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
             <p className="text-sm font-bold mb-1">{t.bankTitle}</p>
             {bankDetails.account_name && <p className="text-sm"><span style={{ color: 'var(--ink-muted)' }}>{t.bankFields.account_name}:</span> {bankDetails.account_name}</p>}
@@ -596,6 +645,17 @@ export default function DonationForm({
         </p>
       </div>
 
+      {monthlyAvailable && (
+        <div className="d-freq" role="group" aria-label={`${t.oneTime} / ${t.monthly}`}>
+          <button type="button" aria-pressed={!monthly} onClick={() => setMonthly(false)}>
+            {t.oneTime}
+          </button>
+          <button type="button" aria-pressed={monthly} onClick={() => setMonthly(true)}>
+            ♥ {t.monthly}
+          </button>
+        </div>
+      )}
+
       <div>
         <label className="block text-lg font-bold mb-3 text-center" style={{ fontFamily: 'var(--font-display)', color: 'var(--heading)' }}>
           {t.chooseAmount}
@@ -651,7 +711,7 @@ export default function DonationForm({
       </div>
 
       {/* With PayPal as the only option there's nothing to choose: its buttons below are enough. */}
-      {!(orderedGateways.length === 1 && orderedGateways[0] === 'paypal') && (
+      {!isMonthly && !(orderedGateways.length === 1 && orderedGateways[0] === 'paypal') && (
       <div>
         <label className="block text-sm font-bold mb-2">{t.paymentMethod}</label>
         <div className="rounded-xl border divide-y overflow-hidden" style={{ borderColor: 'var(--border)' }}>
@@ -678,7 +738,7 @@ export default function DonationForm({
       </div>
       )}
 
-      {gateway === 'stripe' && (
+      {!isMonthly && gateway === 'stripe' && (
         <div className="border-t pt-6 space-y-3" style={{ borderColor: 'var(--border)' }}>
           <label className="block text-sm font-bold">
             {t.cardDetails} <span style={{ color: 'var(--gold-bright)' }}>*</span>
@@ -698,7 +758,7 @@ export default function DonationForm({
         </div>
       )}
 
-      {EXPRESS_GATEWAYS.includes(gateway) && (
+      {!isMonthly && EXPRESS_GATEWAYS.includes(gateway) && (
         <div className="border-t pt-6 space-y-3" style={{ borderColor: 'var(--border)' }}>
           <label className="block text-sm font-bold">{t.completeWith(gatewayLabels[gateway])}</label>
           {cardClientId ? (
@@ -744,7 +804,33 @@ export default function DonationForm({
         </div>
       )}
 
-      {!EXPRESS_GATEWAYS.includes(gateway) && !showPaypalButtons && (
+      {isMonthly && (
+        <div className="space-y-3">
+          <p className="rounded-xl px-4 py-3 text-sm text-center" style={{ background: 'var(--surface-2)', color: 'var(--ink-muted)' }}>
+            {Number(amount) >= 1 ? t.monthlyNote(Number(amount).toFixed(2)) : t.monthlyNeedsPaypal}
+          </p>
+          <p className="text-base font-bold text-center" style={{ fontFamily: 'var(--font-display)', color: 'var(--heading)' }}>
+            {t.sowSeed}
+          </p>
+          <div className="flex justify-center" aria-hidden="true">
+            <svg className="animate-bounce" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="var(--gold-bright)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 4v15M5 12l7 7 7-7" />
+            </svg>
+          </div>
+          <PayPalScriptProvider options={subscriptionScriptOptions}>
+            <PayPalButtons
+              style={{ layout: 'vertical', height: 55, label: 'subscribe' }}
+              onClick={onPaypalClick}
+              createSubscription={createSubscription}
+              onApprove={onApproveSubscription}
+              onCancel={onCancel}
+              onError={onError}
+            />
+          </PayPalScriptProvider>
+        </div>
+      )}
+
+      {!isMonthly && !EXPRESS_GATEWAYS.includes(gateway) && !showPaypalButtons && (
         <button
           type="submit"
           disabled={status === 'loading'}
