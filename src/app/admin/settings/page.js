@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getSettingsPasswordHash, MIN_PASSWORD_LENGTH } from '@/lib/settingsLock'
 import PaymentSettingsLock from '@/components/PaymentSettingsLock'
 import AdminTopbar from '@/components/AdminTopbar'
+import PaypalHealthList from '@/components/PaypalHealthList'
 
 export default async function AdminSettingsPage() {
   const supabase = await createClient()
@@ -30,6 +31,8 @@ export default async function AdminSettingsPage() {
             How donors can pay, on every donation page.
           </p>
         </header>
+
+        <PaypalHealthList />
 
         <PaymentSettingsLock hasPassword={hasPassword} minLength={MIN_PASSWORD_LENGTH} />
       </div>

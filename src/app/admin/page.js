@@ -22,6 +22,7 @@ import AdminSidebar from '@/components/AdminSidebar'
 import AdminTopbar from '@/components/AdminTopbar'
 import CopyButton from '@/components/CopyButton'
 import BangladeshClock from '@/components/BangladeshClock'
+import PaypalHealthBadge from '@/components/PaypalHealthBadge'
 
 
 // Several pages share a person's name (label), so a page is told apart by
@@ -419,6 +420,7 @@ export default async function AdminPage({ searchParams }) {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <BangladeshClock />
+            <PaypalHealthBadge />
             <a
               href="#invoices"
               className="text-sm font-bold rounded-xl px-4 py-2 hover:opacity-90"
