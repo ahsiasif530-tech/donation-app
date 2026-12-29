@@ -70,6 +70,8 @@ const IN_PROGRESS_MS = 30 * 60 * 1000
 export function statusNote(donation) {
   if (donation?.status === 'pending') {
     if (donation.gateway === 'bank') return 'Awaiting bank transfer'
+    if (donation.failure_code === 'CAPTURE_PENDING') return 'Paid, PayPal is holding it for review'
+    if (donation.failure_code === 'SUBSCRIPTION_APPROVED') return 'Monthly approved, waiting for the first payment'
     if (Date.now() - new Date(donation.created_at).getTime() < IN_PROGRESS_MS) return 'Checkout in progress'
     return PENDING_STEP_LABELS[donation.checkout_step] || 'Donor didn’t finish payment'
   }

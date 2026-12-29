@@ -251,6 +251,9 @@ export default async function DonatePage({ params }) {
       </div>
 
       <nav className="flex justify-center gap-5 text-sm font-semibold" style={{ color: 'var(--ink-muted)' }}>
+        {/* A full page load on purpose: on a page's own address "/" is routed
+            by host at the edge (next.config.mjs), which client-side navigation skips. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a href="/">{t.page.links.about}</a>
         <a href="/contact">{t.page.links.contact}</a>
         <a href="/privacy">{t.page.links.privacy}</a>

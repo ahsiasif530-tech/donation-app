@@ -7,10 +7,10 @@ import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createPaypalOrder, capturePaypalOrder, getPaypalOrder } from '@/lib/paypal'
 import { getPaypalAccounts, getActivePaypalAccount, findPaypalAccount, getBrandName } from '@/lib/paypalAccounts'
-import { toCredentials, donorInfoFromCapture } from '@/lib/paypalDonations'
+import { toCredentials, recordOrderPayment, CAPTURE_PENDING } from '@/lib/paypalDonations'
 import { getMessages } from '@/lib/i18n'
 import { PAGES_WITH_OWN_DOMAIN } from '@/lib/pageDomains'
-import { isSubscriptionId, createMonthlySubscription, getMonthlyPlanId, getSubscription, donorInfoFromSubscription, syncMonthlyDonations } from '@/lib/paypalSubscriptions'
+import { isSubscriptionId, createMonthlySubscription, getMonthlyPlanId, getSubscription, donorInfoFromSubscription, syncMonthlyDonations, firstSubscriptionPayment, SUBSCRIPTION_APPROVED } from '@/lib/paypalSubscriptions'
 import { stripeSettings, createCheckoutSession, getCheckoutSession, completeFromSession } from '@/lib/stripe'
 
 // Messages for the donor, in their donation page's language.
@@ -383,7 +383,7 @@ export async function confirmMonthlySubscription({ subscriptionId, invoiceNumber
   const supabase = createAdminClient()
   const [paypal, { data: donation }] = await Promise.all([
     getPaypalSettings(supabase),
-    supabase.from('donations').select('amount, status, paypal_account_id, paypal_order_id').eq('invoice_number', invoiceNumber).single(),
+    supabase.from('donations').select('amount, status, paypal_account_id, paypal_order_id, created_at').eq('invoice_number', invoiceNumber).single(),
   ])
   if (!donation || donation.paypal_order_id !== subscriptionId) return { error: errors.paymentUnconfirmed }
   if (donation.status === 'completed') return { success: true }
@@ -401,15 +401,25 @@ export async function confirmMonthlySubscription({ subscriptionId, invoiceNumber
       return { error: errors.paymentDeclined }
     }
 
-    // gateway_reference is the subscription id until the month's actual
-    // PayPal payment is matched to this invoice (syncMonthlyDonations).
-    await supabase
+    // Approving isn't paying: the invoice only counts as completed once PayPal's
+    // first payment of the subscription is there. Until then it stays pending,
+    // marked SUBSCRIPTION_APPROVED, and syncMonthlyDonations completes it when
+    // the payment shows up (or fails it if none ever does).
+    const payment = await firstSubscriptionPayment(credentials, subscriptionId, donation.created_at).catch(() => null)
+    const { error } = await supabase
       .from('donations')
-      .update({ status: 'completed', gateway_reference: subscriptionId, failure_reason: null, failure_code: null, ...donorInfoFromSubscription(subscription) })
+      .update({
+        ...(payment
+          ? { status: 'completed', gateway_reference: payment.id, failure_code: null }
+          : { status: 'pending', failure_code: SUBSCRIPTION_APPROVED }),
+        failure_reason: null,
+        ...donorInfoFromSubscription(subscription),
+      })
       .eq('invoice_number', invoiceNumber)
       .in('status', ['pending', 'failed'])
+    if (error) throw error
 
-    revalidatePath('/donate/[slug]', 'page')
+    if (payment) revalidatePath('/donate/[slug]', 'page')
     return { success: true }
   } catch (err) {
     console.error('PayPal subscription could not be confirmed for', invoiceNumber, err?.code || err?.message || err)
@@ -464,7 +474,6 @@ export async function capturePaypalOrderAction({ orderId, invoiceNumber, canRest
     })
 
     const captureResult = capture?.purchase_units?.[0]?.payments?.captures?.[0]
-    const captureId = captureResult?.id || orderId
 
     // PayPal can answer the capture call successfully while still declining the
     // payment itself, so the capture's own status has to be checked too.
@@ -473,19 +482,22 @@ export async function capturePaypalOrderAction({ orderId, invoiceNumber, canRest
       return { error: errors.paymentDeclined }
     }
 
-    await supabase
-      .from('donations')
-      .update({
-        status: 'completed',
-        gateway_reference: captureId,
-        failure_reason: null,
-        failure_code: null,
-        ...donorInfoFromCapture(capture),
-      })
-      .eq('invoice_number', invoiceNumber)
+    // A capture PayPal holds (PENDING) keeps the invoice pending until it is
+    // released; the admin's PayPal recovery completes it then. The donor did
+    // pay, so they are thanked either way.
+    // A capture answer without the capture itself is checked against PayPal's
+    // copy of the order instead of being guessed at.
+    const outcome = captureResult?.id
+      ? await recordOrderPayment(supabase, invoiceNumber, capture)
+      : await settleFromPaypalOrder(supabase, credentials, orderId, invoiceNumber)
+    if (outcome === 'unknown') return { error: errors.paymentUnconfirmed }
+    if (outcome === 'open') {
+      await setDonationFailed(invoiceNumber, 'capture_declined', captureResult?.status || 'NO_CAPTURE')
+      return { error: errors.paymentDeclined }
+    }
 
     // Show the new donor on the cached donation pages right away.
-    revalidatePath('/donate/[slug]', 'page')
+    if (outcome === 'completed') revalidatePath('/donate/[slug]', 'page')
 
     return { success: true }
   } catch (err) {
@@ -495,16 +507,41 @@ export async function capturePaypalOrderAction({ orderId, invoiceNumber, canRest
     if (err?.code === 'INSTRUMENT_DECLINED' && canRestart) {
       return { restart: true }
     }
-    // The admin's PayPal recovery captured this order first: the money is in.
-    if (err?.code === 'ORDER_ALREADY_CAPTURED') {
-      const { data: current } = await supabase.from('donations').select('status').eq('invoice_number', invoiceNumber).single()
-      if (current?.status === 'completed') return { success: true }
-    }
-    await setDonationFailed(invoiceNumber, 'capture_declined', err?.code || null)
     if (err?.code === 'INSTRUMENT_DECLINED') {
+      await setDonationFailed(invoiceNumber, 'capture_declined', err.code)
       return { error: errors.cardDeclined }
     }
+
+    // Any other error may have come after PayPal took the money (a lost
+    // answer, a timeout, or the admin's recovery capturing it first), so
+    // PayPal's own copy of the order decides. If PayPal can't be asked, the
+    // invoice is left as it is for the admin's PayPal recovery, never failed.
+    const outcome = await settleFromPaypalOrder(supabase, credentials, orderId, invoiceNumber)
+    if (outcome === 'completed') {
+      revalidatePath('/donate/[slug]', 'page')
+      return { success: true }
+    }
+    if (outcome === 'held') return { success: true }
+    if (outcome === 'open') await setDonationFailed(invoiceNumber, 'capture_declined', err?.code || null)
     return { error: errors.paymentUnconfirmed }
+  }
+}
+
+// After a failed capture call: what PayPal's copy of the order says was paid.
+// 'unknown' when PayPal (or the database) couldn't be reached.
+async function settleFromPaypalOrder(supabase, credentials, orderId, invoiceNumber) {
+  try {
+    const order = await getPaypalOrder({
+      clientId: credentials.clientId,
+      secret: credentials.secret,
+      mode: credentials.mode,
+      orderId,
+    })
+    if (order?.purchase_units?.[0]?.invoice_id !== invoiceNumber) return 'unknown'
+    return await recordOrderPayment(supabase, invoiceNumber, order)
+  } catch (err) {
+    console.error('PayPal order could not be read after a failed capture for', invoiceNumber, err?.code || err?.message || err)
+    return 'unknown'
   }
 }
 
@@ -611,19 +648,23 @@ const BROWSER_FAILURE_REASONS = ['cancelled', 'checkout_error']
 export async function markDonationFailed({ invoiceNumber, reason, detail }) {
   const failureReason = BROWSER_FAILURE_REASONS.includes(reason) ? reason : 'checkout_error'
   const failureCode = failureReason === 'checkout_error' && typeof detail === 'string' ? detail.slice(0, 120) : null
-  await setDonationFailed(invoiceNumber, failureReason, failureCode)
+  await setDonationFailed(invoiceNumber, failureReason, failureCode, { fromBrowser: true })
 }
 
 // Only touches online payments that are pending or already failed (a retry on
 // the same invoice can fail again for a different reason), so a completed
 // invoice or a bank transfer awaiting confirmation can never be flipped to failed.
-async function setDonationFailed(invoiceNumber, failureReason, failureCode) {
+// fromBrowser: the browser can't fail an invoice PayPal already holds the
+// money for, or a monthly donation the donor already approved.
+async function setDonationFailed(invoiceNumber, failureReason, failureCode, { fromBrowser = false } = {}) {
   if (!isInvoiceNumber(invoiceNumber)) return
   const supabase = createAdminClient()
-  await supabase
+  let query = supabase
     .from('donations')
     .update({ status: 'failed', failure_reason: failureReason, failure_code: failureCode })
     .eq('invoice_number', invoiceNumber)
     .in('status', ['pending', 'failed'])
     .neq('gateway', 'bank')
+  if (fromBrowser) query = query.or(`failure_code.is.null,failure_code.not.in.(${CAPTURE_PENDING},${SUBSCRIPTION_APPROVED})`)
+  await query
 }

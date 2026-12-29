@@ -435,7 +435,7 @@ function PeopleToday({ pages, people, days }) {
     <div>
       <h2 className="a-section-title mb-3">
         Team {when}
-        <span className="text-xs font-normal" style={{ color: 'var(--a-text-muted)' }}>· all of each person's pages · vs {before}</span>
+        <span className="text-xs font-normal" style={{ color: 'var(--a-text-muted)' }}>· all of each person&apos;s pages · vs {before}</span>
       </h2>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         {rows.map((r, i) => (

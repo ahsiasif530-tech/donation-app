@@ -25,11 +25,49 @@ export function donorInfoFromCapture(capture) {
   return Object.fromEntries(Object.entries(info).filter(([, v]) => v))
 }
 
+// failure_code of a pending invoice whose payment PayPal took but is still
+// holding (capture status PENDING, e.g. under review). It only counts as
+// completed once PayPal releases it.
+export const CAPTURE_PENDING = 'CAPTURE_PENDING'
+
+// Records what PayPal's own copy of an order says about its payment: a
+// released capture completes the invoice, a held one keeps it pending (marked
+// CAPTURE_PENDING). Works on a capture response and on an order read with
+// getPaypalOrder. Returns 'completed', 'held' or 'open' (nothing was paid:
+// not captured, declined, failed or refunded).
+export async function recordOrderPayment(supabase, invoiceNumber, order) {
+  const capture = order?.purchase_units?.[0]?.payments?.captures?.[0]
+  if (!capture?.id) return 'open'
+
+  let outcome
+  let fields
+  if (capture.status === 'COMPLETED') {
+    outcome = 'completed'
+    fields = { status: 'completed', failure_reason: null, failure_code: null }
+  } else if (capture.status === 'PENDING') {
+    outcome = 'held'
+    fields = { status: 'pending', failure_reason: null, failure_code: CAPTURE_PENDING }
+  } else {
+    return 'open'
+  }
+
+  const { error } = await supabase
+    .from('donations')
+    .update({ ...fields, gateway_reference: capture.id, ...donorInfoFromCapture(order) })
+    .eq('invoice_number', invoiceNumber)
+    .in('status', ['pending', 'failed'])
+  if (error) throw error
+  return outcome
+}
+
 // Orders younger than this may still be in a donor's open checkout, so they're
 // left for the page itself to capture.
 const MIN_AGE_MS = 15 * 60 * 1000
 // PayPal orders that are never captured expire, so older ones aren't checked.
 const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000
+// A payment PayPal holds can take days to be released, so held ones are
+// checked for longer.
+const HELD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
 
 // Finds pending (or cancelled-then-retried) invoices whose PayPal order the donor approved but that never
 // got captured — typically because the donation page was closed or lost (in-app
@@ -43,19 +81,21 @@ export async function recoverApprovedPaypalOrders(supabase) {
   const now = Date.now()
   const { data: pending } = await supabase
     .from('donations')
-    .select('invoice_number, amount, paypal_order_id, paypal_account_id, created_at')
+    .select('invoice_number, amount, paypal_order_id, paypal_account_id, failure_code, created_at')
     // A donor who cancelled once and retried on the same invoice leaves it 'failed'.
     .in('status', ['pending', 'failed'])
     .neq('gateway', 'bank')
     .not('paypal_order_id', 'is', null)
     // Monthly donations (PayPal subscriptions, I-...) are recorded by syncMonthlyDonations.
     .not('paypal_order_id', 'like', 'I-%')
-    .gte('created_at', new Date(now - MAX_AGE_MS).toISOString())
+    .gte('created_at', new Date(now - HELD_MAX_AGE_MS).toISOString())
     .lte('created_at', new Date(now - MIN_AGE_MS).toISOString())
 
-  const result = { checked: 0, recovered: [], notApproved: 0, errors: 0 }
+  const result = { checked: 0, recovered: [], notApproved: 0, held: 0, errors: 0 }
 
   for (const donation of pending || []) {
+    const held = donation.failure_code === CAPTURE_PENDING
+    if (!held && now - new Date(donation.created_at).getTime() > MAX_AGE_MS) continue
     const credentials = toCredentials(findPaypalAccount(paypal, donation.paypal_account_id))
     if (!credentials) {
       result.errors += 1
@@ -76,24 +116,17 @@ export async function recoverApprovedPaypalOrders(supabase) {
         }
       }
 
-      const capture = order?.purchase_units?.[0]?.payments?.captures?.[0]
-      if (order.status !== 'COMPLETED' || !capture || capture.status === 'DECLINED') {
+      // A held payment (capture PENDING) stays pending until PayPal releases it;
+      // a declined, failed or refunded one never counts.
+      const outcome = order.status === 'COMPLETED' ? await recordOrderPayment(supabase, donation.invoice_number, order) : 'open'
+      if (outcome === 'held') {
+        result.held += 1
+        continue
+      }
+      if (outcome !== 'completed') {
         result.notApproved += 1
         continue
       }
-
-      const { error } = await supabase
-        .from('donations')
-        .update({
-          status: 'completed',
-          gateway_reference: capture.id,
-          failure_reason: null,
-          failure_code: null,
-          ...donorInfoFromCapture(order),
-        })
-        .eq('invoice_number', donation.invoice_number)
-        .in('status', ['pending', 'failed'])
-      if (error) throw error
 
       result.recovered.push({ invoiceNumber: donation.invoice_number, amount: Number(donation.amount) })
     } catch (err) {

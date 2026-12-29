@@ -122,22 +122,67 @@ export function donorInfoFromSubscription(subscription) {
 
 // ---- Recording each month's payment ----------------------------------------
 
+// failure_code of a first invoice whose subscription the donor approved but
+// whose first payment PayPal hasn't taken yet. It stays pending meanwhile.
+export const SUBSCRIPTION_APPROVED = 'SUBSCRIPTION_APPROVED'
+
+// The subscription's completed payments since `since`, oldest first.
+async function subscriptionPayments(credentials, subscriptionId, since, now = Date.now()) {
+  const start = new Date(new Date(since).getTime() - 60 * 60 * 1000).toISOString()
+  const end = new Date(now + 60 * 1000).toISOString()
+  const list = await paypalApi(credentials, 'GET', `/v1/billing/subscriptions/${subscriptionId}/transactions?start_time=${start}&end_time=${end}`)
+  return (list?.transactions || [])
+    .filter((t) => t.status === 'COMPLETED' && t.id)
+    .sort((a, b) => new Date(a.time) - new Date(b.time))
+}
+
+// The first completed payment of a subscription made at `since`, or null.
+export async function firstSubscriptionPayment(credentials, subscriptionId, since) {
+  return (await subscriptionPayments(credentials, subscriptionId, since))[0] || null
+}
+
 // A month's payment is looked for once the latest invoice of a subscription is
 // this old; a subscription with nothing for this long is treated as ended.
 const MONTH_DUE_MS = 27 * 24 * 60 * 60 * 1000
-const LOOKBACK_MS = 75 * 24 * 60 * 60 * 1000
+const LOOKBACK_MS = 120 * 24 * 60 * 60 * 1000
 // A first invoice whose payment never showed up within this time is failed.
 const FIRST_PAYMENT_GRACE_MS = 2 * 24 * 60 * 60 * 1000
 const SYNC_EVERY_MS = 20 * 60 * 1000
 let lastSyncAt = 0
 
+// The site runs on several servers at once, so the 20-minute pause is kept in
+// the database (settings row 'monthly_sync', which no signed-in user can
+// read): a run only goes ahead if it moves last_sync_at forward itself.
+const SYNC_ROW = 'monthly_sync'
+
+async function claimSyncRun(supabase, now) {
+  const at = new Date(now).toISOString()
+  const { data: moved, error } = await supabase
+    .from('settings')
+    .update({ payment_settings: { last_sync_at: at } })
+    .eq('id', SYNC_ROW)
+    .lt('payment_settings->>last_sync_at', new Date(now - SYNC_EVERY_MS).toISOString())
+    .select('id')
+  // If the database can't be asked, this server's own pause still applies.
+  if (error) return true
+  if (moved?.length) return true
+  // The first run ever makes the row; a run that loses that race doesn't go ahead.
+  const { data: made, error: insertError } = await supabase
+    .from('settings')
+    .upsert({ id: SYNC_ROW, payment_settings: { last_sync_at: at } }, { onConflict: 'id', ignoreDuplicates: true })
+    .select('id')
+  if (insertError) return true
+  return Boolean(made?.length)
+}
+
 // Called after page views (like the reminders) and from the admin's PayPal
-// recovery: asks PayPal for each subscription's payments and records the new
-// ones as completed invoices. force skips the 20-minute pause between runs.
+// recovery: asks PayPal for each subscription's payments and records them as
+// completed invoices. force skips the 20-minute pause between runs.
 export async function syncMonthlyDonations(supabase, { force = false } = {}) {
   const now = Date.now()
   if (!force && now - lastSyncAt < SYNC_EVERY_MS) return { skipped: true }
   lastSyncAt = now
+  if (!force && !(await claimSyncRun(supabase, now))) return { skipped: true }
 
   const { data: rows, error } = await supabase
     .from('donations')
@@ -161,12 +206,14 @@ export async function syncMonthlyDonations(supabase, { force = false } = {}) {
   for (const [subscriptionId, subRows] of bySubscription) {
     const first = subRows[0]
     const latest = subRows[subRows.length - 1]
-    // The first invoice is completed with the subscription id as its reference
-    // until PayPal's actual first payment is matched to it.
-    const firstUnmatched = first.status === 'completed' && first.gateway_reference === subscriptionId
-    const pendingFirst = first.status !== 'completed'
-    if (pendingFirst && now - new Date(first.created_at).getTime() > FIRST_PAYMENT_GRACE_MS) continue
-    if (!firstUnmatched && !pendingFirst && now - new Date(latest.created_at).getTime() < MONTH_DUE_MS) continue
+    const firstAge = now - new Date(first.created_at).getTime()
+    // The first invoice waits for PayPal's first payment: still pending or
+    // failed, or (invoices from before this rule) completed early with the
+    // subscription id standing in for the payment.
+    const firstPaid = first.status === 'completed' && first.gateway_reference !== subscriptionId
+    // A first invoice already given up on stays failed.
+    if (first.status === 'failed' && firstAge > FIRST_PAYMENT_GRACE_MS) continue
+    if (firstPaid && now - new Date(latest.created_at).getTime() < MONTH_DUE_MS) continue
 
     const credentials = toCredentials(findPaypalAccount(paypal, first.paypal_account_id))
     if (!credentials) {
@@ -176,37 +223,52 @@ export async function syncMonthlyDonations(supabase, { force = false } = {}) {
     result.checked += 1
 
     try {
-      // The donor approved in PayPal but their page closed before it told us.
-      if (pendingFirst) {
-        const subscription = await getSubscription(credentials, subscriptionId)
-        if (subscription?.status !== 'ACTIVE' || subscription?.custom_id !== first.invoice_number) continue
-        await supabase
-          .from('donations')
-          .update({ status: 'completed', gateway_reference: subscriptionId, failure_reason: null, failure_code: null, ...donorInfoFromSubscription(subscription) })
-          .eq('invoice_number', first.invoice_number)
-          .in('status', ['pending', 'failed'])
-        first.status = 'completed'
-        first.gateway_reference = subscriptionId
-        result.recorded += 1
-      }
-      const start = new Date(new Date(first.created_at).getTime() - 60 * 60 * 1000).toISOString()
-      const end = new Date(now + 60 * 1000).toISOString()
-      const list = await paypalApi(credentials, 'GET', `/v1/billing/subscriptions/${subscriptionId}/transactions?start_time=${start}&end_time=${end}`)
-      const payments = (list?.transactions || [])
-        .filter((t) => t.status === 'COMPLETED' && t.id)
-        .sort((a, b) => new Date(a.time) - new Date(b.time))
+      // PayPal refuses to list payments of a subscription nobody approved;
+      // that counts as no payment, so its invoice can still be failed in time.
+      const payments = await subscriptionPayments(credentials, subscriptionId, first.created_at, now).catch((err) => {
+        if (!firstPaid && err?.status >= 400 && err?.status < 500) return []
+        throw err
+      })
       const known = new Set(subRows.map((r) => r.gateway_reference))
-      let firstOpen = first.gateway_reference === subscriptionId
+      const unknown = payments.filter((p) => !known.has(p.id))
 
-      for (const payment of payments) {
-        if (known.has(payment.id)) continue
-        known.add(payment.id)
-
-        if (firstOpen) {
-          await supabase.from('donations').update({ gateway_reference: payment.id }).eq('invoice_number', first.invoice_number).eq('gateway_reference', subscriptionId)
-          firstOpen = false
+      if (!firstPaid) {
+        const firstPayment = unknown.shift()
+        if (firstPayment) {
+          // The donor's own page may have closed before it said they approved,
+          // so the subscription is checked to be this invoice's own.
+          let donorInfo = {}
+          if (first.status !== 'completed') {
+            const subscription = await getSubscription(credentials, subscriptionId)
+            if (subscription?.custom_id !== first.invoice_number) continue
+            donorInfo = donorInfoFromSubscription(subscription)
+          }
+          const { error: updateError } = await supabase
+            .from('donations')
+            .update({ status: 'completed', gateway_reference: firstPayment.id, failure_reason: null, failure_code: null, ...donorInfo })
+            .eq('invoice_number', first.invoice_number)
+            .or(`status.in.(pending,failed),gateway_reference.eq.${subscriptionId}`)
+          if (updateError) throw updateError
+          Object.assign(first, donorInfo, { status: 'completed', gateway_reference: firstPayment.id })
+          result.recorded += 1
+        } else {
+          if (firstAge <= FIRST_PAYMENT_GRACE_MS) continue
+          // No first payment in time. A pending invoice is failed; one that was
+          // completed early is too, unless PayPal still has the subscription
+          // running (its payment may just be late).
+          const subscription = await getSubscription(credentials, subscriptionId)
+          if (first.status === 'completed' && subscription?.status === 'ACTIVE') continue
+          const { error: failError } = await supabase
+            .from('donations')
+            .update({ status: 'failed', failure_reason: 'capture_declined', failure_code: `NO_FIRST_PAYMENT_${subscription?.status || 'UNKNOWN'}`.slice(0, 120) })
+            .eq('invoice_number', first.invoice_number)
+            .or(`status.eq.pending,gateway_reference.eq.${subscriptionId}`)
+          if (failError) throw failError
           continue
         }
+      }
+
+      for (const payment of unknown) {
 
         // Another run may have recorded it in the meantime.
         const { count } = await supabase.from('donations').select('id', { count: 'exact', head: true }).eq('gateway_reference', payment.id)
